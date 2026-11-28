@@ -277,6 +277,17 @@ en een eventuele terugkeer dus kort.
    `lsoft-ocpp-svr_group` dus in hun geheel verwijderen. Geen Service Bus aanwezig.
 3. GitHub-secrets `AZUREAPPSERVICE_PUBLISHPROFILE_*` verwijderen.
 
+### Status fase F (2026-11-28): klaar
+
+- Bacpac `lsoft-ocpp-core-db-2026-11-28.bacpac` (5,4 MB, SHA256 `282544dc…6c0693`) staat op
+  `/mnt/data/ocpp/archive` (met `SHA256SUMS`) en age-versleuteld op `hbonedrive:OCPP-backups/archive/`.
+  Gemaakt met SqlPackage en een Entra-token (de gebruiker werd daarvoor Entra-admin op de server).
+- Resourcegroepen `LaadpaalZwevegem` en `lsoft-ocpp-svr_group` verwijderd. Daarmee zijn ook de webapps,
+  App Service-plannen, SQL-server (met de oude firewallregel), Application Insights en de managed identity weg.
+- Alle `AZUREAPPSERVICE_*`-secrets verwijderd uit de GitHub-repo, en de workflows
+  `main_lsoft-ocpp-mgt.yml` en `main_lsoft-ocpp-svr.yml` geschrapt. Alleen `build-pi.yml` blijft over.
+- Terugdraaien naar Azure kan niet meer. Herstellen kan alleen nog vanaf de Pi-back-ups of de bacpac.
+
 ## 8. Openstaande punten en risico's
 
 - **De Azure-database** (~118 MB, Basic) is bekeken, zie §1. Voor de migratie moet je tijdelijk een

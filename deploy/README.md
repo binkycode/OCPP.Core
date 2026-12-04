@@ -81,6 +81,24 @@ frederic ALL=(root) NOPASSWD: /usr/bin/systemctl stop OcppServer, /usr/bin/syste
 Pas de laadpaal pas aan bij de overstap (zie `docs/MIGRATIE-PI.md` §6). Dat gebeurt in ACE Service Installer →
 Connectivity → Network Profile 1 → CSMS URL `ws://192.168.0.160:8081/OCPP`, met Security Profile 0.
 
+## Home Assistant (badge-melding)
+
+Bij elke Authorize, en bij StartTransaction/StopTransaction met een badge, stuurt de Server een POST naar een
+Home Assistant-webhook, met `{"actie":"authorize|start|stop","chargepoint":"<id>","connector":n}`. De badge
+zelf gaat niet mee. De aanroep loopt op de achtergrond (timeout 3 s). Een fout wordt enkel gelogd en vertraagt
+de laadpaal niet. Elke badge telt, ook een onbekende badge.
+
+Zet de URL in `~/OCPP/server/appsettings.Production.json` (leeg of weggelaten = uit) en herstart daarna de Server:
+
+```json
+"HomeAssistant": {
+  "WebhookUrl": "http://192.168.0.162:8123/api/webhook/<webhook-id>"
+}
+```
+
+Controle: `journalctl -u OcppServer | grep HomeAssistantNotifier` toont bij het opstarten `Enabled` en daarna
+per badge `Sent ... (HTTP 200)`.
+
 ## Back-ups
 
 Elke nacht rond 03:45 maakt `ocpp-backup.sh` een kopie via de SQLite backup-API en controleert die met

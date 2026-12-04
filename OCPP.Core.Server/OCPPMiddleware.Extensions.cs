@@ -156,6 +156,9 @@ namespace OCPP.Core.Server
         /// </summary>
         internal bool? ProcessExternalAuthorizations(AuthAction action, string token, string chargePointId, int? connectorId, string transactionId, string transactionStartToken)
         {
+            // Every Authorize and every Start/Stop with a charge tag passes here => notify Home Assistant (fire-and-forget)
+            _homeAssistantNotifier?.Notify(action, token, chargePointId, connectorId);
+
             if (_authorizationSinks != null && _authorizationSinks.Count > 0)
             {
                 foreach (IExternalAuthorization extAuth in _authorizationSinks)

@@ -55,6 +55,9 @@ namespace OCPP.Core.Server
         private readonly ILogger _logger;
         private readonly IConfiguration _configuration;
 
+        // Notifies Home Assistant when a charge tag is presented (optional, see HomeAssistant:WebhookUrl)
+        private readonly HomeAssistantNotifier _homeAssistantNotifier;
+
         // Dictionary with status objects for each charge point
         private static Dictionary<string, ChargePointStatus> _chargePointStatusDict = new Dictionary<string, ChargePointStatus>();
 
@@ -68,6 +71,7 @@ namespace OCPP.Core.Server
             _configuration = configuration;
 
             _logger = logFactory.CreateLogger("OCPPMiddleware");
+            _homeAssistantNotifier = new HomeAssistantNotifier(configuration, logFactory.CreateLogger("HomeAssistantNotifier"));
 
             LoadExtensions();
         }

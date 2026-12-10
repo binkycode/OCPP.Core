@@ -71,9 +71,9 @@ if [ -f "$RECIPIENT" ] && rclone listremotes | grep -qx "${REMOTE%%:*}:"; then
     if ! rclone lsf "$REMOTE" --include "monthly-$month.sqlite.gz.age" | grep -q .; then
         rclone copyto "$work/ocpp.sqlite.gz.age" "$REMOTE/monthly-$month.sqlite.gz.age"
     fi
-    rclone lsf "$REMOTE" --include "daily-*.sqlite.gz.age" | sort -r | tail -n +"$((KEEP_REMOTE_DAILY + 1))" \
+    rclone lsf "$REMOTE" --files-only --include "daily-*.sqlite.gz.age" | sort -r | tail -n +"$((KEEP_REMOTE_DAILY + 1))" \
         | while read -r old; do rclone deletefile "$REMOTE/$old"; done
-    rclone lsf "$REMOTE" --include "monthly-*.sqlite.gz.age" | sort -r | tail -n +"$((KEEP_MONTHLY + 1))" \
+    rclone lsf "$REMOTE" --files-only --include "monthly-*.sqlite.gz.age" | sort -r | tail -n +"$((KEEP_MONTHLY + 1))" \
         | while read -r old; do rclone deletefile "$REMOTE/$old"; done
     echo "Versleuteld bewaard op $REMOTE"
 else

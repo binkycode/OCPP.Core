@@ -11,6 +11,7 @@ using ClosedXML.Excel;
 using OCPP.Core.Database;
 using OCPP.Core.Database.Repository;
 using OCPP.Core.Management.BackgroundServices.Models;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace OCPP.Core.Management.BackgroundServices.Impl
@@ -18,12 +19,20 @@ namespace OCPP.Core.Management.BackgroundServices.Impl
     public class EmailExcelExportService(
         ITransactionsRepository transactionsRepository,
         ICregPriceService cregPriceService,
+        IElsaClient elsaClient,
+        ILogger<EmailExcelExportService> logger,
         IOptions<SmtpSettings> options) : IEmailExcelExportService
     {
         private readonly ITransactionsRepository transactionsRepository = transactionsRepository;
         private readonly ICregPriceService cregPriceService = cregPriceService;
+        private readonly IElsaClient elsaClient = elsaClient;
+        private readonly ILogger<EmailExcelExportService> logger = logger;
         private readonly SmtpSettings smtpSettings = options.Value;
         private readonly CultureInfo DutchBelgiumCulture = CultureInfo.CreateSpecificCulture("nl-BE");
+
+        // [$-813] = Dutch (Belgium): without it LibreOffice (PDF in Elsa) uses the language of the server.
+        private const string NumberFormat = "[$-813]#,##0.00";
+        private const string DateFormat = "[$-813]dd/mm/yyyy hh:mm";
         
 
 
@@ -60,22 +69,63 @@ namespace OCPP.Core.Management.BackgroundServices.Impl
 
                 table.ShowTotalsRow = true;
                 table.Field(nameof(TransactionRecord.Charged)).TotalsRowFunction = XLTotalsRowFunction.Sum;
+                // With the table name, as Excel writes it: LibreOffice does not understand a bare [Charged].
+                table.TotalsRow().LastCell().FormulaA1 = $"SUBTOTAL(109,{table.Name}[{nameof(TransactionRecord.Charged)}])";
+                ws.Range($"B2:B{monthTransactions.Count + 1}").Style.DateFormat.SetFormat(DateFormat);
+                SetPage(ws);
                 var ranges = ws.Ranges($"C2:D{monthTransactions.Count + 1},F2:F{monthTransactions.Count + 2}");
                 foreach (var range in ranges)
                 {
-                    range.Style.NumberFormat.SetFormat("#,##0.00");
+                    range.Style.NumberFormat.SetFormat(NumberFormat);
                 }
             }
 
-            await AddFirstWorksheetAsync(wb, transactions, quarter, quarterStartDate);
+            var total = await AddFirstWorksheetAsync(wb, transactions, quarter, quarterStartDate);
 
             using var ms = new MemoryStream();
             wb.SaveAs(ms);
             ms.Position = 0;
-            SendEmailWithExcelFile(ms, quarter, quarterStartDate.Year);
+
+            // Elsa first, so the mail can say whether it worked. A failure there never blocks the mail.
+            var elsaStatus = transactions.Any() ? await SendToElsaAsync(ms.ToArray(), quarter, quarterStartDate.Year, total) : null;
+            SendEmailWithExcelFile(ms, quarter, quarterStartDate.Year, elsaStatus);
         }
 
-        private async Task AddFirstWorksheetAsync(XLWorkbook xLWorkbook, IEnumerable<TransactionLight> transactions, int quarter, DateTime quarterStartDate)
+        /// <summary>Returns a line for the mail, or null when Elsa is not configured.</summary>
+        private async Task<string> SendToElsaAsync(byte[] excel, int quarter, int year, decimal total)
+        {
+            if (!elsaClient.IsConfigured)
+            {
+                return null;
+            }
+
+            const int attempts = 3;
+            var title = $"Laadkosten Q{quarter} - {year} - Tesla";
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    var result = await elsaClient.ImportInvoiceAsync(excel, title, DateOnly.FromDateTime(DateTime.Today), total);
+                    logger.LogInformation("Elsa: '{Title}' is document {Id} (created: {Created}, archived: {Archived})", title, result.Id, result.Created, result.Archived);
+                    return !result.Created ? $"\"{title}\" stond al in Elsa; daar is niets gewijzigd."
+                        : result.Archived ? $"In Elsa bewaard als openstaande aankoopfactuur \"{title}\" ({total.ToString("C", DutchBelgiumCulture)})."
+                        : $"\"{title}\" staat in de Inbox van Elsa: het contact of het documenttype werd niet gevonden.";
+                }
+                catch (Exception e) when (attempt < attempts)
+                {
+                    logger.LogWarning(e, "Elsa: attempt {Attempt} for '{Title}' failed", attempt, title);
+                    await Task.Delay(TimeSpan.FromSeconds(20));
+                }
+                catch (Exception e)
+                {
+                    logger.LogError(e, "Elsa: import of '{Title}' failed", title);
+                    return $"Let op: \"{title}\" kon niet in Elsa geïmporteerd worden ({e.Message}).";
+                }
+            }
+        }
+
+        /// <summary>Returns the total amount, rounded to cents like the total in the sheet.</summary>
+        private async Task<decimal> AddFirstWorksheetAsync(XLWorkbook xLWorkbook, IEnumerable<TransactionLight> transactions, int quarter, DateTime quarterStartDate)
         {
             var start2QuartersAgo = quarterStartDate.AddMonths(-3);
             var cregPrice3MonthsAvg = await GetQuarterPrice3MonthsAvgInEuroAsync(start2QuartersAgo.Year, start2QuartersAgo.Month);
@@ -110,6 +160,7 @@ namespace OCPP.Core.Management.BackgroundServices.Impl
             var table = ws.Cell("A12").InsertTable(groupedTransactions);
             table.ShowTotalsRow = true;
             table.Field(nameof(TransactionOverviewRecord.Totaal)).TotalsRowFunction = XLTotalsRowFunction.Sum;
+            table.TotalsRow().LastCell().FormulaA1 = $"SUBTOTAL(109,{table.Name}[{nameof(TransactionOverviewRecord.Totaal)}])";
 
             var row = table.RangeAddress.FirstAddress.RowNumber + 1;
 
@@ -128,12 +179,22 @@ namespace OCPP.Core.Management.BackgroundServices.Impl
             ws.Cells("C12:C15").Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Center);
             ws.Cells("D12:D15").Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Right);
 
-            ws.Cells("B13:B15").Style.NumberFormat.SetFormat("#,##0.00");
-            ws.Cells("C13:C16").Style.NumberFormat.SetFormat("€ #,##0.0000");
-            ws.Cells("D13:D16").Style.NumberFormat.SetFormat("€ #,##0.00");
+            ws.Cells("B13:B15").Style.NumberFormat.SetFormat(NumberFormat);
+            ws.Cells("C13:C16").Style.NumberFormat.SetFormat("[$-813]€ #,##0.0000");
+            ws.Cells("D13:D16").Style.NumberFormat.SetFormat("[$-813]€ #,##0.00");
             ws.Cells("A16:D16").Style.Font.Bold = true;
 
             ws.Cell("A18").Value = "Over te schrijven op rekeningnummer van Dhr & Mevr Loyson Tack";
+            SetPage(ws);
+
+            return Math.Round((decimal)groupedTransactions.Sum(t => t.Totaal), 2, MidpointRounding.AwayFromZero);
+        }
+
+        /// <summary>Print and PDF: A4, all columns on one page.</summary>
+        private static void SetPage(IXLWorksheet ws)
+        {
+            ws.PageSetup.PaperSize = XLPaperSize.A4Paper;
+            ws.PageSetup.FitToPages(1, 0);
         }
 
         private static (DateTime StartPreviousQuarter, int Quarter, int Year) GetStartOfPreviousQuarter()
@@ -165,14 +226,14 @@ namespace OCPP.Core.Management.BackgroundServices.Impl
             return (price ?? 32F) / 100;
         }
 
-        public void SendEmailWithExcelFile(Stream excelStream, int quarter, int year)
+        public void SendEmailWithExcelFile(Stream excelStream, int quarter, int year, string elsaStatus)
         {
             var from = new MailAddress("f.loyson.dias@telenet.be", "Laadpaal Zwevegem");
             var to = new MailAddress("f.loyson@telenet.be");
 
             using var message = new MailMessage(from, to);
             message.Subject = $"Laadpaal transacties: kwartaal {quarter} - {year}";
-            message.Body = "Zie bijlage met het Excel-bestand.";
+            message.Body = "Zie bijlage met het Excel-bestand." + (elsaStatus == null ? "" : $"\n\n{elsaStatus}");
 
             // Bijlage maken vanuit stream
             var attachment = new Attachment(excelStream, "rapport.xlsx", MediaTypeNames.Application.Octet);

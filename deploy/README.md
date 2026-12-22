@@ -99,6 +99,21 @@ Zet de URL in `~/OCPP/server/appsettings.Production.json` (leeg of weggelaten = 
 Controle: `journalctl -u OcppServer | grep HomeAssistantNotifier` toont bij het opstarten `Enabled` en daarna
 per badge `Sent ... (HTTP 200)`.
 
+## Kwartaaloverzicht naar Elsa
+
+Op de eerste dag van elk kwartaal om 18:00 mailt Management de Excel met de laadkosten van het vorige kwartaal.
+Dezelfde Excel gaat naar Elsa, die er een PDF van maakt en die bewaart bij L-Soft BV als openstaande
+aankoopfactuur "Laadkosten Q<kwartaal> - <jaar> - Tesla" (btw 0, contact Frederic Loyson). De mail vermeldt of dat
+gelukt is. Mislukt het na drie pogingen, dan vertrekt de mail toch. Opnieuw starten kan via het Hangfire-dashboard;
+Elsa maakt dan geen tweede factuur.
+
+Zet in beide `appsettings.Production.json`-bestanden dezelfde sleutel (`openssl rand -hex 32`) en herstart de apps:
+
+```json
+"Elsa": { "Url": "http://127.0.0.1:5090", "Key": "<sleutel>" }          // ~/OCPP/mgmt
+"Integrations": { "Ocpp": { "Key": "<sleutel>" } }                      // ~/Elsa
+```
+
 ## Back-ups
 
 Elke nacht rond 03:45 maakt `ocpp-backup.sh` een kopie via de SQLite backup-API en controleert die met

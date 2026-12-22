@@ -38,7 +38,7 @@
     string displayValue = heroState == "charging" ? (hero.CurrentChargeData?.Split('|')[0].Trim() ?? heroDuration) : heroLast;
 
     <section class="hero hero-@heroState">
-        <div id="charger-scene" data-state="@heroState" data-label="@heroTitle" data-value="@displayValue" data-power="@hero.CurrentChargeData"></div>
+        <div id="charger-scene" data-state="@heroState" data-label="@heroTitle" data-value="@displayValue" data-power="@hero.CurrentChargeData" data-model="@(ViewBag.HasCarModel == true ? Url.Action("CarModel", "Home") : null)"></div>
         <div class="hero-info">
             <div class="hero-name">@heroName</div>
             <div class="hero-badge"><span class="hero-dot"></span>@heroTitle</div>

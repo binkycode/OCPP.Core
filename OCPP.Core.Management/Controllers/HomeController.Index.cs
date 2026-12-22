@@ -29,6 +29,7 @@ using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using OCPP.Core.Database;
+using OCPP.Core.Management.BackgroundServices;
 using OCPP.Core.Management.Models;
 
 namespace OCPP.Core.Management.Controllers
@@ -36,15 +37,18 @@ namespace OCPP.Core.Management.Controllers
     public partial class HomeController : BaseController
     {
         private readonly IStringLocalizer<HomeController> _localizer;
+        private readonly ICarBatteryService _carBatteryService;
 
         public HomeController(
             IUserManager userManager,
             IStringLocalizer<HomeController> localizer,
             ILoggerFactory loggerFactory,
             IConfiguration config,
-            OCPPCoreContext dbContext) : base(userManager, loggerFactory, config, dbContext)
+            OCPPCoreContext dbContext,
+            ICarBatteryService carBatteryService) : base(userManager, loggerFactory, config, dbContext)
         {
             _localizer = localizer;
+            _carBatteryService = carBatteryService;
             Logger = loggerFactory.CreateLogger<HomeController>();
         }
 
@@ -283,11 +287,12 @@ namespace OCPP.Core.Management.Controllers
                                         {
                                             currentCharge = string.Format("{0:0.0}kW", onlineConnectorStatus.ChargeRateKW.Value);
                                         }
-                                        if (onlineConnectorStatus.SoC != null &&
-                                            onlineConnectorStatus.SoC >= 0)
+                                        // AC charge points usually don't know the battery level => ask Home Assistant
+                                        double? soc = onlineConnectorStatus.SoC ?? await _carBatteryService.GetStateOfChargeAsync();
+                                        if (soc != null && soc >= 0)
                                         {
                                             if (!string.IsNullOrWhiteSpace(currentCharge)) currentCharge += " | ";
-                                            currentCharge += string.Format("{0:0}%", onlineConnectorStatus.SoC.Value);
+                                            currentCharge += string.Format("{0:0}%", soc.Value);
                                         }
                                         if (!string.IsNullOrWhiteSpace(currentCharge))
                                         {
@@ -324,7 +329,20 @@ namespace OCPP.Core.Management.Controllers
                 return RedirectToAction("Error", new { Id = "" });
             }
 
+            ViewBag.HasCarModel = System.IO.File.Exists(Config.GetValue<string>("CarModelPath"));
             return View(overviewModel);
+        }
+
+        /// <summary>
+        /// 3D model of the car for the overview page (outside the repo, see deploy/README.md)
+        /// </summary>
+        [Authorize]
+        [ResponseCache(Duration = 86400, Location = ResponseCacheLocation.Client)]
+        public IActionResult CarModel()
+        {
+            string path = Config.GetValue<string>("CarModelPath");
+            if (!System.IO.File.Exists(path)) return NotFound();
+            return PhysicalFile(System.IO.Path.GetFullPath(path), "model/gltf-binary");
         }
 
         [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]

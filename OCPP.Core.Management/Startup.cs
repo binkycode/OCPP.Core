@@ -94,6 +94,8 @@ namespace OCPP.Core.Management
             services.AddScoped<IEmailExcelExportService, EmailExcelExportService>();
             services.AddScoped<ICregPriceService, CregPriceService>();
             services.AddScoped<IElsaClient, ElsaClient>();
+            services.AddScoped<ICarBatteryService, CarBatteryService>();
+            services.Configure<HomeAssistantSettings>(Configuration.GetSection("HomeAssistant"));
             services.Configure<ElsaSettings>(Configuration.GetSection("Elsa"));
             services.Configure<SmtpSettings>(Configuration.GetSection("SmtpSettings"));
 

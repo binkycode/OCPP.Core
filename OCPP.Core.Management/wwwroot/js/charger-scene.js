@@ -1,14 +1,17 @@
 // 3D scene for the overview page: the charge point on its parking spot and, while a
 // connector is occupied, a hologram of the car that is plugged in, with energy flowing
 // through the cable and the "battery" filling up inside the hologram. Driven by data attributes on #charger-scene (see Views/Home/Index.cshtml).
-// Preview other states with ?scene=charging|available|faulted|unavailable|offline.
+// The car is the model in data-model (deploy/README.md), or the built-in one without it.
+// Preview other states with ?scene=charging|available|faulted|unavailable|offline and &soc=62.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const HOLO = 0x38bdf8;
 const HOLO_FILL = 0x34d399;
+const HOLO_LOW = 0xf59e0b; // battery below 20 %
 
 // Hologram skin: fresnel rim, scan lines, a fill level (battery), a sweep of energy along the car
 // and a reveal from the floor up. World-space so the effects line up across all parts.
@@ -29,6 +32,7 @@ uniform float uFill;
 uniform float uSweep;
 uniform float uOpacity;
 uniform float uReveal;
+uniform float uDensity;
 varying vec3 vN;
 varying vec3 vW;
 void main() {
@@ -43,7 +47,7 @@ void main() {
     float a = 0.04 + fres * 0.7 + scan * 0.05 + filled * 0.1 + level * 0.5 + sweep * 0.2 + edge * 0.8;
     vec3 col = mix(uColor, uFillColor, filled * 0.6);
     col = mix(col, vec3(0.8, 0.97, 1.0), clamp(level + sweep * 0.5 + edge, 0.0, 1.0));
-    gl_FragColor = vec4(col, a * uOpacity);
+    gl_FragColor = vec4(col, a * uOpacity * uDensity);
 }`;
 
 const STATE_COLORS = {
@@ -55,16 +59,18 @@ const STATE_COLORS = {
     unknown: 0x6b7280,
 };
 
-function init(host) {
-    const override = new URLSearchParams(location.search).get('scene');
+async function init(host) {
+    const query = new URLSearchParams(location.search);
+    const override = query.get('scene');
     const state = (override && override in STATE_COLORS) ? override : (host.dataset.state || 'unknown');
     const charging = state === 'charging';
     const powerKw = parseFloat(((host.dataset.power || '').match(/([\d.,]+)\s*kW/i) || [, ''])[1].replace(',', '.'));
     const flowing = charging && !(powerKw === 0); // unknown power while occupied: assume charging
-    const socMatch = (host.dataset.power || '').match(/(\d+)\s*%/);
+    const socMatch = (query.has('soc') ? query.get('soc') + '%' : host.dataset.power || '').match(/(\d+)\s*%/);
     const soc = socMatch ? Math.min(100, parseInt(socMatch[1], 10)) / 100 : null;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const ledColor = new THREE.Color(STATE_COLORS[state]);
+    const carParts = charging && host.dataset.model ? await loadCarParts(host.dataset.model) : null;
 
     // ---------- renderer, scene, camera ----------
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -157,13 +163,13 @@ function init(host) {
     // ---------- car + cable ----------
     let car = null, holo = null, flow = null, portGlow = null, portLight = null, underGlow = null, dashes = null, sparks = null;
     if (charging) {
-        holo = buildHoloCar();
+        holo = carParts ? buildModelCar(carParts) : buildHoloCar();
         car = holo.group;
         car.rotation.y = Math.PI; // nose to -x, rear (with the charge port) towards the charge point
         scene.add(car);
         scene.updateMatrixWorld(true);
 
-        const portLocal = new THREE.Vector3(-2.2, 0.76, -0.99);
+        const portLocal = holo.port;
         const port = car.localToWorld(portLocal.clone());
         const portOut = car.localToWorld(portLocal.clone().add(new THREE.Vector3(-0.05, -0.04, -0.22)));
         const socket = charger.localToWorld(new THREE.Vector3(0, 1.12, 0.14));
@@ -317,7 +323,8 @@ function init(host) {
             holo.clip.constant = reveal;
             // battery level: real state of charge if known, else a looping fill while charging
             const level = soc !== null ? soc : (flowing && !reducedMotion ? (t / 8) % 1 : 0.5);
-            u.uFill.value = 0.28 + level * 1.05;
+            u.uFill.value = holo.fillFrom + level * (holo.fillTo - holo.fillFrom);
+            if (holo.label) holo.label.opacity = THREE.MathUtils.clamp((reveal - 1.2) * 2, 0, 1);
             // energy sweeps from the charge port (rear, +x) to the nose
             u.uSweep.value = flowing && !reducedMotion ? 2.6 - ((t * 0.5) % 1) * 5.4 : 99;
             u.uOpacity.value = 0.92 + 0.08 * Math.sin(t * 37) * Math.sin(t * 11);
@@ -389,12 +396,13 @@ function init(host) {
         const group = new THREE.Group();
         const uniforms = {
             uColor: { value: new THREE.Color(HOLO) },
-            uFillColor: { value: new THREE.Color(HOLO_FILL) },
+            uFillColor: { value: new THREE.Color(soc !== null && soc < 0.2 ? HOLO_LOW : HOLO_FILL) },
             uTime: { value: 0 },
             uFill: { value: 0.3 },
             uSweep: { value: 99 },
             uOpacity: { value: 1 },
             uReveal: { value: reducedMotion ? 3 : 0 },
+            uDensity: { value: 1 },
         };
         const skin = new THREE.ShaderMaterial({
             uniforms, vertexShader: HOLO_VS, fragmentShader: HOLO_FS,
@@ -552,7 +560,79 @@ function init(host) {
                 ]);
             }
         }
-        return { group, uniforms, clip };
+        return {
+            group, uniforms, clip, fillFrom: 0.28, fillTo: 1.33,
+            port: V(-2.2, 0.76, -0.99), label: addBatteryLabel(group, 0.6, 1.0, -0.1),
+        };
+    }
+
+    // Hologram of a real car model (nose at +z in the file, turned to +x like the built-in car).
+    function buildModelCar(parts) {
+        const group = new THREE.Group();
+        const uniforms = {
+            uColor: { value: new THREE.Color(HOLO) },
+            uFillColor: { value: new THREE.Color(soc !== null && soc < 0.2 ? HOLO_LOW : HOLO_FILL) },
+            uTime: { value: 0 },
+            uFill: { value: 0.3 },
+            uSweep: { value: 99 },
+            uOpacity: { value: 1 },
+            uReveal: { value: reducedMotion ? 3 : 0 },
+        };
+        const clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), uniforms.uReveal.value);
+        const lineMat = new THREE.LineBasicMaterial({
+            color: 0x9be7ff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, clippingPlanes: [clip],
+        });
+        const skin = (density) => new THREE.ShaderMaterial({
+            uniforms: { ...uniforms, uDensity: { value: density } }, // the other uniforms stay shared
+            vertexShader: HOLO_VS, fragmentShader: HOLO_FS,
+            transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+        });
+        const lamp = (color, opacity) => new THREE.MeshBasicMaterial({
+            color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, clippingPlanes: [clip],
+        });
+        for (const { name, geo } of parts) {
+            geo.rotateY(Math.PI / 2);
+            geo.computeVertexNormals();
+            let mat;
+            if (/lights_front/.test(name)) mat = lamp(0xcfefff, 0.35);
+            else if (/lights_rear|rear_lights/.test(name)) mat = lamp(0xff2020, 0.3);
+            else if (/_body$/.test(name) && !/glass/.test(name)) mat = skin(1);
+            else if (/glass/.test(name)) mat = skin(0.7);
+            else mat = skin(0.35); // trim, wheels and tyres have many layers: keep them light
+            group.add(new THREE.Mesh(geo, mat));
+            if (/_body$|wheels/.test(name)) group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 35), lineMat));
+        }
+        return {
+            group, uniforms, clip, fillFrom: 0.2, fillTo: 1.6,
+            port: new THREE.Vector3(-1.97, 0.88, -0.83), label: addBatteryLabel(group, 0.7, 1.0, 0.1),
+        };
+    }
+
+    // Battery percentage on the doors, readable from both sides. Returns the material, or null if unknown.
+    function addBatteryLabel(group, y, z, x) {
+        if (soc === null) return null;
+        const canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 192;
+        const ctx = canvas.getContext('2d');
+        ctx.font = '700 150px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = soc < 0.2 ? '#f59e0b' : '#34d399';
+        ctx.shadowBlur = 24;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`${Math.round(soc * 100)}%`, 256, 102);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+        for (const side of [-1, 1]) {
+            const label = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.6), mat);
+            label.position.set(x, y, side * z);
+            if (side < 0) label.rotation.y = Math.PI;
+            label.renderOrder = 5;
+            group.add(label);
+        }
+        return mat;
     }
 
     function extrudeGeo(shape, halfWidth, bevelThickness, bevelSize) {
@@ -563,6 +643,22 @@ function init(host) {
         geo.translate(0, 0, -depth / 2);
         geo.computeVertexNormals();
         return geo;
+    }
+}
+
+// Parts of the car model, one per material; null (= built-in car) if it cannot be loaded.
+async function loadCarParts(url) {
+    try {
+        const gltf = await new GLTFLoader().loadAsync(url);
+        const parts = [];
+        gltf.scene.updateMatrixWorld(true);
+        gltf.scene.traverse((o) => {
+            if (o.isMesh) parts.push({ name: o.material.name, geo: o.geometry.clone().applyMatrix4(o.matrixWorld) });
+        });
+        return parts;
+    } catch (e) {
+        console.warn('Car model not available', e);
+        return null;
     }
 }
 
@@ -611,7 +707,7 @@ function drawDisplay(display, label, value, color) {
 const host = document.getElementById('charger-scene');
 if (host) {
     try {
-        init(host);
+        await init(host);
     } catch (e) {
         console.warn('3D scene not available', e);
         host.classList.add('no-webgl');

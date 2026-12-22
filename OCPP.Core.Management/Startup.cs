@@ -93,6 +93,8 @@ namespace OCPP.Core.Management
             services.AddScoped<ITransactionsRepository, TransactionsRepository>();
             services.AddScoped<IEmailExcelExportService, EmailExcelExportService>();
             services.AddScoped<ICregPriceService, CregPriceService>();
+            services.AddScoped<IElsaClient, ElsaClient>();
+            services.Configure<ElsaSettings>(Configuration.GetSection("Elsa"));
             services.Configure<SmtpSettings>(Configuration.GetSection("SmtpSettings"));
 
             services.AddScoped<IUserManager, UserManager>();

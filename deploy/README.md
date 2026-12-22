@@ -114,6 +114,22 @@ Zet in beide `appsettings.Production.json`-bestanden dezelfde sleutel (`openssl 
 "Integrations": { "Ocpp": { "Key": "<sleutel>" } }                      // ~/Elsa
 ```
 
+## Wagen op de overzichtspagina
+
+Tijdens het laden toont de overzichtspagina de wagen als hologram, met het batterijniveau op de wagen. Een
+AC-laadpaal geeft dat niveau meestal niet door; dan vraagt Management het aan Home Assistant
+(`sensor.tesla_batterij_laatst_bekend`). Zet in `~/OCPP/mgmt/appsettings.Production.json` en herstart Management:
+
+```json
+"HomeAssistant": { "Url": "http://192.168.0.162:8123", "Token": "<long-lived access token>" },
+"CarModelPath": "/mnt/data/ocpp/car.glb"
+```
+
+Het token maak je in Home Assistant bij je profiel → Beveiliging. Het 3D-model staat niet in deze publieke repo
+(model van derden). Zonder model verschijnt de ingebouwde wagen, zonder token enkel een vullende animatie.
+
+Voorbeeld bekijken zonder te laden: `/?scene=charging&soc=62`.
+
 ## Back-ups
 
 Elke nacht rond 03:45 maakt `ocpp-backup.sh` een kopie via de SQLite backup-API en controleert die met

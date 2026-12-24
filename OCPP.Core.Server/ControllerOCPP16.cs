@@ -136,6 +136,11 @@ namespace OCPP.Core.Server
                     HandleClearChargingProfile(msgIn, msgOut);
                     break;
 
+                case RemoteStart:
+                case RemoteStop:
+                    HandleRemoteBadge(msgIn, msgOut);
+                    break;
+
                 default:
                     WriteMessageLog(ChargePointStatus.Id, null, msgIn.Action, msgIn.JsonPayload, "Unknown answer");
                     break;

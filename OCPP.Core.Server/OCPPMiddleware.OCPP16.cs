@@ -340,6 +340,46 @@ namespace OCPP.Core.Server
             await apiCallerContext.Response.WriteAsync(apiResult);
         }
 
+        /// <summary>
+        /// Does what presenting a charge tag would do: stops the running transaction or starts a new one
+        /// </summary>
+        private async Task RemoteBadge16(ChargePointStatus chargePointStatus, HttpContext apiCallerContext, OCPPCoreContext dbContext, string urlConnectorId)
+        {
+            ILogger logger = _logFactory.CreateLogger("OCPPMiddleware.OCPP16");
+            ControllerOCPP16 controller16 = new ControllerOCPP16(_configuration, _logFactory, chargePointStatus, dbContext);
+
+            int connectorId = int.TryParse(urlConnectorId, out int iConnectorId) && iConnectorId > 0 ? iConnectorId : 1;
+            OCPPMessage msgOut = controller16.CreateRemoteBadgeRequest(connectorId);
+            if (msgOut == null)
+            {
+                logger.LogWarning("OCPPMiddleware.OCPP16 => RemoteBadge16: nothing to stop and no known charge tag: ChargePoint='{0}' / ConnectorId={1}", chargePointStatus.Id, connectorId);
+                apiCallerContext.Response.StatusCode = 409;
+                return;
+            }
+            msgOut.TaskCompletionSource = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // store message for later answer processing (=> send answer to API caller)
+            _requestQueue.Add(msgOut.UniqueId, msgOut);
+            await SendOcpp16Message(msgOut, logger, chargePointStatus);
+
+            string apiResult;
+            try
+            {
+                apiResult = await msgOut.TaskCompletionSource.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (TimeoutException)
+            {
+                logger.LogWarning("OCPPMiddleware.OCPP16 => RemoteBadge16: no answer to {0} from ChargePoint='{1}'", msgOut.Action, chargePointStatus.Id);
+                _requestQueue.Remove(msgOut.UniqueId);
+                apiCallerContext.Response.StatusCode = 504;
+                return;
+            }
+
+            apiCallerContext.Response.StatusCode = 200;
+            apiCallerContext.Response.ContentType = "application/json";
+            await apiCallerContext.Response.WriteAsync(apiResult);
+        }
+
         private async Task SendOcpp16Message(OCPPMessage msg, ILogger logger, ChargePointStatus chargePointStatus)
         {
             // Send raw outgoing messages to extensions

@@ -542,6 +542,40 @@ namespace OCPP.Core.Server
                             context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
                         }
                     }
+                    else if (cmd == "Badge" && !HttpMethods.IsPost(context.Request.Method))
+                    {
+                        // starts/stops charging => never by just opening a link
+                        context.Response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                    }
+                    else if (cmd == "Badge")
+                    {
+                        if (string.IsNullOrEmpty(urlChargePointId))
+                        {
+                            _logger.LogError("OCPPMiddleware Badge => Missing chargepoint ID");
+                            context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                        }
+                        else if (!_chargePointStatusDict.TryGetValue(urlChargePointId, out ChargePointStatus status))
+                        {
+                            _logger.LogError("OCPPMiddleware Badge => Chargepoint offline: {0}", urlChargePointId);
+                            context.Response.StatusCode = (int)HttpStatusCode.NotFound;
+                        }
+                        else if (status.Protocol == Protocol_OCPP201)
+                        {
+                            context.Response.StatusCode = (int)HttpStatusCode.NotImplemented;
+                        }
+                        else
+                        {
+                            try
+                            {
+                                await RemoteBadge16(status, context, dbContext, urlConnectorId);
+                            }
+                            catch (Exception exp)
+                            {
+                                _logger.LogError(exp, "OCPPMiddleware Badge => Error: {0}", exp.Message);
+                                context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
+                            }
+                        }
+                    }
                     else
                     {
                         // Unknown action/function

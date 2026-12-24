@@ -99,6 +99,13 @@ Zet de URL in `~/OCPP/server/appsettings.Production.json` (leeg of weggelaten = 
 Controle: `journalctl -u OcppServer | grep HomeAssistantNotifier` toont bij het opstarten `Enabled` en daarna
 per badge `Sent ... (HTTP 200)`.
 
+### Badgen op afstand (NFC-tag)
+
+`POST /API/Badge/<chargepoint>/<connector>` met header `X-API-Key` doet hetzelfde als een badge aan de laadpaal:
+loopt er een sessie, dan stopt ze (RemoteStopTransaction); anders start er een met de laatst gebruikte badge
+(RemoteStartTransaction). Antwoord: `{"actie":"start|stop","status":"Accepted|Rejected"}`. 404 = laadpaal offline,
+409 = geen badge bekend, 504 = geen antwoord binnen 15 s. Enkel OCPP 1.6.
+
 ## Kwartaaloverzicht naar Elsa
 
 Op de eerste dag van elk kwartaal om 18:00 mailt Management de Excel met de laadkosten van het vorige kwartaal.
